@@ -170,12 +170,14 @@ export function useAllDReps(options: Omit<UseDRepListOptions, "page"> = {}, init
   const { pageSize = 100, sortBy = "votingPower", sortOrder = "desc", search } = options;
 
   const cacheKey = `${pageSize}:${sortBy}:${sortOrder}:${search ?? ""}`;
-  const cached = allDrepsCache.get(cacheKey);
+  // Server renders must match the list serialized for this request, even if empty.
+  const isBrowser = typeof window !== "undefined";
+  const cached = isBrowser ? allDrepsCache.get(cacheKey) : undefined;
   const isCacheValid = cached && Date.now() - cached.timestamp < ALL_DREPS_CACHE_TTL;
 
   // Seed (or re-seed) module cache from ISR data when cache is missing or expired.
   // Without this, navigating back after cache expiry forces unnecessary network fetches.
-  if (!isCacheValid && initialData?.length) {
+  if (isBrowser && !isCacheValid && initialData?.length) {
     allDrepsCache.set(cacheKey, { data: initialData, timestamp: Date.now() });
   }
 
