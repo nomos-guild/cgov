@@ -1,6 +1,5 @@
 import { useState, useMemo } from "react";
 import { useRouter } from "next/router";
-import type { GetStaticProps, GetStaticPaths } from "next";
 import Link from "next/link";
 import { useTranslations, useLocale } from "next-intl";
 import { SeoHead } from "@/components/SeoHead";
@@ -10,10 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip as UITooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { GameLoader } from "@/components/ui/game-loader";
 import { useTheme } from "@/lib/theme";
-import {
-  useDRepDetail, useAllDRepVotes, useDRepHistory,
-  type DRepDetailApiResponse, type DRepHistoryApiResponse,
-} from "@/hooks/useDRepData";
+import { useDRepDetail, useAllDRepVotes, useDRepHistory } from "@/hooks/useDRepData";
 import { DRepDelegationChart } from "@/components/dreps/DRepDelegationChart";
 import { VoteBreakdownChart } from "@/components/dreps/DRepVoteBreakdownChart";
 import { EngagementChart } from "@/components/dreps/DRepEngagementChart";
@@ -25,20 +21,6 @@ import { formatCompactNumber, formatNumber, truncateId } from "@/lib/drepFormatt
 import { useGovernanceActions } from "@/hooks/useGovernanceData";
 import type { GovernanceAction } from "@/types/governance";
 import type { DRepVoteRecord } from "@/types/drep";
-import {
-  fetchDRepDetailServer,
-  fetchDRepHistoryServer,
-} from "@/lib/serverFetch";
-
-type IntlMessages = typeof import("@/messages/en.json");
-
-interface DRepProfilePageProps {
-  messages: IntlMessages;
-  initialDrep: DRepDetailApiResponse | null;
-  initialVotes: DRepVoteRecord[];
-  initialHistory: DRepHistoryApiResponse | null;
-}
-
 
 function SkeletonBlock({ className }: { className?: string }) {
   return <div className={cn("animate-pulse rounded-lg bg-muted/60", className)} />;
@@ -68,34 +50,29 @@ function DRepSkeleton() {
   );
 }
 
-export default function DRepProfile(props: DRepProfilePageProps) {
+export default function DRepProfile() {
   const router = useRouter();
+  const { drepId } = router.query;
 
-  if (router.isFallback) {
+  // The directory can prefetch this page without generating data for every visible DRep.
+  if (!router.isReady || typeof drepId !== "string") {
     return <DRepSkeleton />;
   }
 
-  return <DRepProfileContent {...props} />;
+  return <DRepProfileContent key={drepId} drepId={drepId} />;
 }
 
-function DRepProfileContent({
-  initialDrep,
-  initialVotes,
-  initialHistory,
-}: DRepProfilePageProps) {
-  const router = useRouter();
-  const { drepId } = router.query;
+function DRepProfileContent({ drepId }: { drepId: string }) {
   const { activeTheme } = useTheme();
   const t = useTranslations("drep.profile");
   const tCommon = useTranslations("common");
   const locale = useLocale();
   const isGame = activeTheme.id === "game";
   const isLight = activeTheme.id === "light" || activeTheme.id === "neural";
-  const drepIdStr = typeof drepId === "string" ? drepId : null;
 
-  const { drep, isLoading: isLoadingDrep, error: drepError, refresh } = useDRepDetail(drepIdStr, initialDrep);
-  const { votes: allVotes, rawVotes, isLoading: isLoadingAllVotes } = useAllDRepVotes(drepIdStr, initialVotes);
-  const { history: delegationHistory } = useDRepHistory(drepIdStr, initialHistory);
+  const { drep, isLoading: isLoadingDrep, error: drepError, refresh } = useDRepDetail(drepId);
+  const { votes: allVotes, rawVotes, isLoading: isLoadingAllVotes } = useAllDRepVotes(drepId);
+  const { history: delegationHistory } = useDRepHistory(drepId);
 
   // Compute deduped vote stats from allVotes (already deduplicated by proposalId).
   // These override backend values which may double-count vote changes.
@@ -343,10 +320,10 @@ function DRepProfileContent({
                         "text-xs font-mono",
                         isGame ? "text-white/50" : isLight ? "text-muted-foreground/70" : "text-[#0bd1a2]/50"
                       )}>
-                        {truncateId(drepIdStr || "", 8, 6)}
+                        {truncateId(drepId, 8, 6)}
                       </p>
                       <button
-                        onClick={() => navigator.clipboard.writeText(drepIdStr || "")}
+                        onClick={() => navigator.clipboard.writeText(drepId)}
                         className={cn(
                           "p-1 rounded transition-colors",
                           isGame
@@ -660,7 +637,7 @@ function DRepProfileContent({
                 <div className="max-h-[500px] overflow-y-auto">
                   <VotingHistoryTable
                     items={displayItems}
-                    drepId={drepIdStr || ""}
+                    drepId={drepId}
                     drepName={drep?.name || t("anonymousDRep")}
                     isGame={isGame}
                     isLight={isLight}
@@ -692,56 +669,3 @@ function DRepProfileContent({
     </>
   );
 }
-
-export const getStaticPaths: GetStaticPaths = () => ({
-  paths: [],
-  fallback: true,
-});
-
-export const getStaticProps: GetStaticProps<DRepProfilePageProps> = async ({
-  params,
-  locale,
-}) => {
-  const messages = (await import(`@/messages/${locale ?? "en"}.json`)).default;
-  const drepId = params?.drepId as string;
-
-  if (!drepId) {
-    return { notFound: true };
-  }
-
-  try {
-    // Only fetch lightweight data server-side to avoid Vercel timeout.
-    // fetchDRepAllVotesServer does N+1 paginated calls that can exceed
-    // the serverless function timeout — let the client handle it via SWR.
-    const [initialDrep, initialHistory] = await Promise.all([
-      fetchDRepDetailServer(drepId),
-      fetchDRepHistoryServer(drepId),
-    ]);
-
-    // If the DRep doesn't exist at all, 404
-    if (!initialDrep) {
-      return { notFound: true };
-    }
-
-    return {
-      props: {
-        messages,
-        initialDrep,
-        initialVotes: [],
-        initialHistory,
-      },
-      revalidate: 60,
-    };
-  } catch (error) {
-    console.error("Failed to fetch DRep profile data for ISR:", error);
-    return {
-      props: {
-        messages,
-        initialDrep: null,
-        initialVotes: [],
-        initialHistory: null,
-      },
-      revalidate: 30,
-    };
-  }
-};
