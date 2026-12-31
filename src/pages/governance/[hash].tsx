@@ -7,7 +7,6 @@ import {
   useCallback,
   useRef,
 } from "react";
-import type { GetStaticProps, GetStaticPaths } from "next";
 import { useRouter } from "next/router";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
@@ -24,7 +23,6 @@ import {
 } from "@/hooks/useGovernanceData";
 import { ArrowLeft } from "lucide-react";
 import type {
-  GovernanceActionDetail,
   VoterType,
   ProposalReferenceObject,
 } from "@/types/governance";
@@ -84,11 +82,6 @@ import { VoteTrendLineChart } from "@/components/governance/VoteTrendLineChart";
 type RoleFilter = "All" | VoterType;
 type ChartMode = "live" | "projected";
 
-
-interface GovernanceDetailProps {
-  initialDetail?: GovernanceActionDetail | null;
-}
-
 function SkeletonBlock({ className }: { className?: string }) {
   return <div className={cn("animate-pulse rounded-lg bg-muted/60", className)} />;
 }
@@ -116,17 +109,18 @@ function ProposalSkeleton() {
   );
 }
 
-export default function GovernanceDetail({ initialDetail }: GovernanceDetailProps) {
+export default function GovernanceDetail() {
   const router = useRouter();
 
-  if (router.isFallback) {
+  // Serve a static shell. The existing proposal API loads the data once the route is ready.
+  if (!router.isReady || typeof router.query.hash !== "string") {
     return <ProposalSkeleton />;
   }
 
-  return <GovernanceDetailContent initialDetail={initialDetail} />;
+  return <GovernanceDetailContent key={router.query.hash} />;
 }
 
-function GovernanceDetailContent({ initialDetail }: GovernanceDetailProps) {
+function GovernanceDetailContent() {
   const router = useRouter();
   const { hash } = router.query;
   const { theme, activeTheme } = useTheme();
@@ -144,9 +138,8 @@ function GovernanceDetailContent({ initialDetail }: GovernanceDetailProps) {
   );
   const proposalId = typeof hash === "string" ? hash : null;
 
-  // SWR-based data loading with ISR fallback for instant hydration
   const { isLoading: swrLoading, error: swrError, refresh } =
-    useGovernanceActionDetail(proposalId, initialDetail);
+    useGovernanceActionDetail(proposalId);
   const {
     survey: proposalSurvey,
     isLoading: isSurveyLoading,
@@ -172,7 +165,7 @@ function GovernanceDetailContent({ initialDetail }: GovernanceDetailProps) {
   const detailError = swrError;
 
   const [isExporting, setIsExporting] = useState(false);
-  const [contentVisible, setContentVisible] = useState(!!initialDetail);
+  const [contentVisible, setContentVisible] = useState(false);
   const [isContentExpanded, setIsContentExpanded] = useState<boolean>(false);
   const [highlightVoteSection, setHighlightVoteSection] = useState(false);
 
@@ -1419,30 +1412,3 @@ function GovernanceDetailContent({ initialDetail }: GovernanceDetailProps) {
     </>
   );
 }
-
-// Extracted components: VoteTrendTooltip, RoleLegend, ExcludedBreakdownDisplay, RolePlaceholder
-export const getStaticPaths: GetStaticPaths = async () => {
-  return {
-    paths: [],
-    fallback: true,
-  };
-};
-
-export const getStaticProps: GetStaticProps = async ({ params, locale }) => {
-  const messages = (await import(`@/messages/${locale ?? "en"}.json`)).default;
-  const hash = typeof params?.hash === "string" ? params.hash : null;
-
-  let initialDetail: GovernanceActionDetail | null = null;
-  if (hash) {
-    const { fetchGovernanceActionDetailServer } = await import("@/lib/serverFetch");
-    initialDetail = await fetchGovernanceActionDetailServer(hash);
-  }
-
-  return {
-    props: {
-      messages,
-      initialDetail,
-    },
-    revalidate: hash && !initialDetail ? 10 : 60,
-  };
-};
